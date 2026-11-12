@@ -1825,7 +1825,7 @@ export const PelaporanView: React.FC<PelaporanViewProps> = ({
           {/* Penandatangan Selectors (Synced with Data Pengguna) */}
           <div className="flex flex-wrap items-center gap-2 rounded-xl bg-[#FFFFFF] border border-[#DFE6EF] p-1.5 text-xs shadow-xs">
             <div className="flex items-center gap-1.5">
-              <span className="text-[#64748B] font-bold text-[11px] pl-1">PPK:</span>
+              <span className="text-[#64748B] font-bold text-[11px] pl-1" title="Pejabat Penatausahaan Keuangan (PPKeu)">PPKeu:</span>
               <select
                 value={selectedPpkId}
                 onChange={e => setSelectedPpkId(e.target.value)}
@@ -3807,7 +3807,7 @@ export const PelaporanView: React.FC<PelaporanViewProps> = ({
         <div className="mt-12 grid grid-cols-2 gap-8 text-center text-xs text-[#17324D] print:text-black">
           <div>
             <p>Mengetahui,</p>
-            <p className="font-bold">Pejabat Pembuat Komitmen (PPK)</p>
+            <p className="font-bold">Pejabat Penatausahaan Keuangan (PPKeu)</p>
             <div className="h-16" />
             <p className="font-bold underline text-[#17324D]">{activePpkUser?.nama || 'Drs. Supriadi, M.M'}</p>
             <p className="text-[10px] font-mono text-[#64748B]">

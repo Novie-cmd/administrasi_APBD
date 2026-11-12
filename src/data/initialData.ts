@@ -49,7 +49,7 @@ export const INITIAL_USERS: User[] = [
     role: 'PPK',
     status: 'Aktif',
     lastLogin: '2026-07-26 16:45:00',
-    uraian: 'TA 2026 - Pejabat Pembuat Komitmen',
+    uraian: 'TA 2026 - Pejabat Penatausahaan Keuangan (PPKeu)',
     tahun: 2026
   },
   {
