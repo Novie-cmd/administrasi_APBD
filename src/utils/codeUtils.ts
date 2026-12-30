@@ -404,8 +404,19 @@ export const INDO_MONTH_MAP: Record<string, number> = {
   agustus: 8, agt: 8, ags: 8, agu: 8, aug: 8, august: 8,
   september: 9, sep: 9, sept: 9,
   oktober: 10, okt: 10, oct: 10, october: 10,
-  november: 11, nop: 11, nov: 11, nvb: 11, nw: 11,
-  desember: 12, des: 12, dec: 12, december: 12, dsb: 12
+  november: 11, nop: 11, nov: 11, nvb: 11,
+  desember: 12, des: 12, dec: 12, december: 12
+};
+
+// Sort longest month names first so full names match before short abbreviations
+const SORTED_INDO_MONTH_ENTRIES = Object.entries(INDO_MONTH_MAP).sort(
+  (a, b) => b[0].length - a[0].length
+);
+
+export const isBudgetCodeLike = (val: any): boolean => {
+  if (val === undefined || val === null) return false;
+  const s = String(val).trim();
+  return /^\d+(\.\d+){3,}$/.test(s);
 };
 
 export const parseMonthValue = (val: any): number => {
@@ -422,7 +433,7 @@ export const parseMonthValue = (val: any): number => {
     return val.getMonth() + 1;
   }
   const rawStr = String(val).trim().toLowerCase();
-  if (!rawStr) return 0;
+  if (!rawStr || isBudgetCodeLike(rawStr)) return 0;
 
   // Clean prefixes like 'bulan', 'bln', 'periode', 'ke-', 'b'
   const clean = rawStr.replace(/^(bulan|bln|periode|ke|b)\s*[-:]*\s*/i, '').trim();
@@ -437,10 +448,10 @@ export const parseMonthValue = (val: any): number => {
     return ROMAN_MONTH_MAP[clean];
   }
 
-  // Indonesian / English month names
-  for (const [mName, mNum] of Object.entries(INDO_MONTH_MAP)) {
-    const reg = new RegExp('(^|[^a-z0-9])' + mName + '($|[^a-z0-9])', 'i');
-    if (reg.test(clean) || clean.includes(mName)) {
+  // Indonesian / English month names (strict word boundary; substring only for full names >= 4 chars)
+  for (const [mName, mNum] of SORTED_INDO_MONTH_ENTRIES) {
+    const reg = new RegExp('(^|[^a-z])' + mName + '($|[^a-z])', 'i');
+    if (reg.test(clean) || (mName.length >= 4 && clean.includes(mName))) {
       return mNum;
     }
   }
@@ -451,10 +462,11 @@ export const parseMonthValue = (val: any): number => {
 export const extractMonthFromText = (text: any): number => {
   if (!text) return 0;
   const str = String(text).toLowerCase();
+  if (isBudgetCodeLike(str.trim())) return 0;
 
-  // 1. Indonesian month names
-  for (const [mName, mNum] of Object.entries(INDO_MONTH_MAP)) {
-    const reg = new RegExp('(^|[^a-z0-9])' + mName + '($|[^a-z0-9])', 'i');
+  // 1. Indonesian month names (strict non-letter boundaries, longest first)
+  for (const [mName, mNum] of SORTED_INDO_MONTH_ENTRIES) {
+    const reg = new RegExp('(^|[^a-z])' + mName + '($|[^a-z])', 'i');
     if (reg.test(str)) {
       return mNum;
     }
@@ -479,7 +491,7 @@ export const parseExcelDate = (
   val: any,
   fallbackYear: number,
   explicitMonth?: number
-): { isoDate: string; month: number; year: number } => {
+): { isoDate: string; month: number; year: number; isFallback?: boolean } => {
   const targetYear = fallbackYear || 2025;
   const targetExplicitMonth =
     explicitMonth && explicitMonth >= 1 && explicitMonth <= 12
@@ -491,17 +503,18 @@ export const parseExcelDate = (
     return {
       isoDate: `${targetYear}-${String(m).padStart(2, '0')}-15`,
       month: m,
-      year: targetYear
+      year: targetYear,
+      isFallback: true
     };
   }
 
-  // 1. JS Date object
+  // 1. JS Date object (never let explicitMonth overwrite a real parsed date)
   if (val instanceof Date && !isNaN(val.getTime())) {
     const y = val.getFullYear() || targetYear;
-    const m = targetExplicitMonth || (val.getMonth() + 1);
+    const m = val.getMonth() + 1;
     const d = val.getDate() || 15;
     const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    return { isoDate: iso, month: m, year: y };
+    return { isoDate: iso, month: m, year: y, isFallback: false };
   }
 
   // 2. Pure Numeric values
@@ -511,31 +524,48 @@ export const parseExcelDate = (
       return {
         isoDate: `${targetYear}-${String(m).padStart(2, '0')}-15`,
         month: m,
-        year: targetYear
+        year: targetYear,
+        isFallback: false
       };
     }
-    // Excel Serial Number (e.g. 35000 to 70000)
+    // Excel Serial Number (e.g. 30000 to 70000)
     if (val > 30000 && val < 70000) {
       const jsDate = new Date(Math.round((val - 25569) * 86400 * 1000));
       if (!isNaN(jsDate.getTime())) {
         const y = jsDate.getUTCFullYear() || targetYear;
-        const m = targetExplicitMonth || (jsDate.getUTCMonth() + 1);
+        const m = jsDate.getUTCMonth() + 1;
         const d = jsDate.getUTCDate() || 15;
         const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-        return { isoDate: iso, month: m, year: y };
+        return { isoDate: iso, month: m, year: y, isFallback: false };
       }
     }
   }
 
   const rawStr = String(val).trim();
   const lowerStr = rawStr.toLowerCase();
-  if (!lowerStr) {
+  if (!lowerStr || isBudgetCodeLike(lowerStr)) {
     const m = targetExplicitMonth || 1;
     return {
       isoDate: `${targetYear}-${String(m).padStart(2, '0')}-15`,
       month: m,
-      year: targetYear
+      year: targetYear,
+      isFallback: true
     };
+  }
+
+  // 2b. Stringified Excel Serial Number (e.g. "46048" or "46048.5")
+  if (/^\d{5}(\.\d+)?$/.test(lowerStr)) {
+    const serial = parseFloat(lowerStr);
+    if (serial > 30000 && serial < 70000) {
+      const jsDate = new Date(Math.round((serial - 25569) * 86400 * 1000));
+      if (!isNaN(jsDate.getTime())) {
+        const y = jsDate.getUTCFullYear() || targetYear;
+        const m = jsDate.getUTCMonth() + 1;
+        const d = jsDate.getUTCDate() || 15;
+        const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        return { isoDate: iso, month: m, year: y, isFallback: false };
+      }
+    }
   }
 
   // 3. Pure month digits: '1' to '12' or '01' to '12'
@@ -544,7 +574,8 @@ export const parseExcelDate = (
     return {
       isoDate: `${targetYear}-${String(m).padStart(2, '0')}-15`,
       month: m,
-      year: targetYear
+      year: targetYear,
+      isFallback: false
     };
   }
 
@@ -554,50 +585,46 @@ export const parseExcelDate = (
     return {
       isoDate: `${targetYear}-${String(m).padStart(2, '0')}-15`,
       month: m,
-      year: targetYear
+      year: targetYear,
+      isFallback: false
     };
   }
 
-  // 5. YYYY-MM-DD or YYYY/MM/DD or YYYY.MM.DD (with optional time)
-  const ymdMatch = lowerStr.match(/^(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})/);
+  // 5. YYYY-MM-DD or YYYY/MM/DD or YYYY.MM.DD (with optional time, disallow trailing dotted code segments)
+  const ymdMatch = lowerStr.match(/^(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})(?![\d.])/);
   if (ymdMatch) {
     const y = parseInt(ymdMatch[1], 10) || targetYear;
-    const m = targetExplicitMonth || parseInt(ymdMatch[2], 10);
+    const m = parseInt(ymdMatch[2], 10);
     const d = parseInt(ymdMatch[3], 10);
     if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
       const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      return { isoDate: iso, month: m, year: y };
+      return { isoDate: iso, month: m, year: y, isFallback: false };
     }
   }
 
   // 6. DD-MM-YYYY or DD/MM/YYYY or DD.MM.YYYY (with optional time)
-  const dmyMatch = lowerStr.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})/);
+  const dmyMatch = lowerStr.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})(?![\d.])/);
   if (dmyMatch) {
     const p1 = parseInt(dmyMatch[1], 10);
     const p2 = parseInt(dmyMatch[2], 10);
     const y = parseInt(dmyMatch[3], 10) || targetYear;
 
     let d = p1;
-    let m = targetExplicitMonth || p2;
+    let m = p2;
 
-    if (!targetExplicitMonth) {
-      if (p1 <= 12 && p2 > 12) {
-        m = p1;
-        d = p2;
-      } else {
-        d = p1;
-        m = p2;
-      }
+    if (p1 <= 12 && p2 > 12) {
+      m = p1;
+      d = p2;
     }
 
     if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
       const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      return { isoDate: iso, month: m, year: y };
+      return { isoDate: iso, month: m, year: y, isFallback: false };
     }
   }
 
-  // 7. DD/MM/YY (two digit year)
-  const dmyShortMatch = lowerStr.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2})(?!\d)/);
+  // 7. DD/MM/YY (two digit year, disallow dotted budget codes like 8.01.01.1.02.0001)
+  const dmyShortMatch = lowerStr.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2})(?![\d.])/);
   if (dmyShortMatch) {
     const p1 = parseInt(dmyShortMatch[1], 10);
     const p2 = parseInt(dmyShortMatch[2], 10);
@@ -605,58 +632,83 @@ export const parseExcelDate = (
     const y = rawY < 50 ? 2000 + rawY : 1900 + rawY;
 
     let d = p1;
-    let m = targetExplicitMonth || p2;
+    let m = p2;
 
-    if (!targetExplicitMonth) {
-      if (p1 <= 12 && p2 > 12) {
-        m = p1;
-        d = p2;
-      } else {
-        d = p1;
-        m = p2;
-      }
+    if (p1 <= 12 && p2 > 12) {
+      m = p1;
+      d = p2;
     }
 
     if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
       const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      return { isoDate: iso, month: m, year: y };
+      return { isoDate: iso, month: m, year: y, isFallback: false };
     }
   }
 
   // 8. Month-Year: MM/YYYY or MM-YYYY
-  const myMatch = lowerStr.match(/^(\d{1,2})[\/\-\.](\d{4})/);
+  const myMatch = lowerStr.match(/^(\d{1,2})[\/\-\.](\d{4})(?![\d.])/);
   if (myMatch) {
-    const m = targetExplicitMonth || parseInt(myMatch[1], 10);
+    const m = parseInt(myMatch[1], 10);
     const y = parseInt(myMatch[2], 10) || targetYear;
     if (m >= 1 && m <= 12) {
       return {
         isoDate: `${y}-${String(m).padStart(2, '0')}-15`,
         month: m,
-        year: y
+        year: y,
+        isFallback: false
       };
     }
   }
 
-  // 9. Match Indonesian/English month names (e.g., "10 November 2025", "Desember 2025", "10-Nov-2025")
-  for (const [mName, mNum] of Object.entries(INDO_MONTH_MAP)) {
-    const reg = new RegExp('(^|[^a-z0-9])' + mName + '($|[^a-z0-9])', 'i');
-    if (reg.test(lowerStr) || lowerStr.includes(mName)) {
-      const m = targetExplicitMonth || mNum;
-      const digits = lowerStr.match(/\d+/g) || [];
+  // 9. Match Indonesian/English month names (e.g., "26 Januari 2026", "26-Jan-26", "Desember 2025")
+  for (const [mName, mNum] of SORTED_INDO_MONTH_ENTRIES) {
+    const reg = new RegExp('(^|[^a-z])' + mName + '($|[^a-z])', 'i');
+    if (reg.test(lowerStr)) {
+      const m = mNum;
       let year = targetYear;
       let day = 15;
 
-      digits.forEach(numStr => {
-        const n = parseInt(numStr, 10);
-        if (n >= 2000 && n <= 2050) {
-          year = n;
-        } else if (n >= 1 && n <= 31 && day === 15) {
-          day = n;
+      // Prefer explicit 4-digit year first
+      const year4Match = lowerStr.match(/\b(20\d{2})\b/);
+      if (year4Match) {
+        year = parseInt(year4Match[1], 10);
+      }
+
+      // Extract day right before or right after the month name
+      const dayBeforeMatch = lowerStr.match(
+        new RegExp('(\\d{1,2})\\s*[-/.,\\s]+\\s*' + mName + '(?:$|[^a-z])', 'i')
+      );
+      const dayAfterMatch = lowerStr.match(
+        new RegExp('(?:^|[^a-z])' + mName + '\\s*[-/.,\\s]+\\s*(\\d{1,2})(?!\\d)', 'i')
+      );
+      if (dayBeforeMatch) {
+        const dCand = parseInt(dayBeforeMatch[1], 10);
+        if (dCand >= 1 && dCand <= 31) day = dCand;
+      } else if (dayAfterMatch && !year4Match) {
+        const dCand = parseInt(dayAfterMatch[1], 10);
+        if (dCand >= 1 && dCand <= 31) day = dCand;
+      } else if (dayAfterMatch) {
+        const afterStr = lowerStr.slice(lowerStr.toLowerCase().indexOf(mName) + mName.length);
+        const dayBeforeYear = afterStr.match(/^\s*[-/.,\s]+(\d{1,2})\s*[-/.,\s]+20\d{2}/);
+        if (dayBeforeYear) {
+          const dCand = parseInt(dayBeforeYear[1], 10);
+          if (dCand >= 1 && dCand <= 31) day = dCand;
         }
-      });
+      }
+
+      // Support 2-digit year like "26-Jan-26"
+      if (!year4Match) {
+        const year2AfterMatch = lowerStr.match(
+          new RegExp('(?:^|[^a-z])' + mName + '\\s*[-/.,\\s]+\\s*(\\d{2})(?!\\d)', 'i')
+        );
+        if (year2AfterMatch) {
+          const rawY = parseInt(year2AfterMatch[1], 10);
+          if (rawY >= 20 && rawY <= 50) year = 2000 + rawY;
+        }
+      }
 
       const iso = `${year}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-      return { isoDate: iso, month: m, year };
+      return { isoDate: iso, month: m, year, isFallback: false };
     }
   }
 
@@ -664,17 +716,18 @@ export const parseExcelDate = (
   const d = new Date(rawStr);
   if (!isNaN(d.getTime())) {
     const y = d.getFullYear() || targetYear;
-    const m = targetExplicitMonth || (d.getMonth() + 1);
+    const m = d.getMonth() + 1;
     const dayVal = d.getDate() || 15;
     const iso = `${y}-${String(m).padStart(2, '0')}-${String(dayVal).padStart(2, '0')}`;
-    return { isoDate: iso, month: m, year: y };
+    return { isoDate: iso, month: m, year: y, isFallback: false };
   }
 
   const mFallback = targetExplicitMonth || 1;
   return {
     isoDate: `${targetYear}-${String(mFallback).padStart(2, '0')}-15`,
     month: mFallback,
-    year: targetYear
+    year: targetYear,
+    isFallback: true
   };
 };
 
@@ -726,12 +779,13 @@ export const makeRealisasiCompositeKey = (
   uraian: string,
   tahun?: number
 ): string => {
-  const cleanSp2d = (sp2d || '').trim().toLowerCase();
+  const cleanSp2d = (sp2d || '').trim().toLowerCase().replace(/\s+/g, ' ');
   const cleanBel = extractCode(kodeBelanja).toLowerCase();
   const cleanSub = extractCode(kodeSub).toLowerCase();
-  const cleanUraian = (uraian || '').trim().toLowerCase();
+  const cleanUraian = (uraian || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const cleanNilai = Number(nilai) || 0;
   const thn = tahun ? String(tahun) : '';
-  return `${thn}|${cleanSp2d}|${cleanBel}|${cleanSub}|${nilai}|${cleanUraian}`;
+  return `${thn}|${cleanSp2d}|${cleanBel}|${cleanSub}|${cleanNilai}|${cleanUraian}`;
 };
 
 export const deriveCodesFromSub = (subCodeRaw: string) => {
@@ -759,11 +813,131 @@ export const deriveCodesFromSub = (subCodeRaw: string) => {
   return { prog, keg, sub };
 };
 
+export const isNonRealisasiSheetName = (sheetName?: string): boolean => {
+  if (!sheetName) return false;
+  const n = sheetName.trim().toLowerCase().replace(/[\s_\-]+/g, '');
+  if (!n) return false;
+  // Never skip if the sheet explicitly names realisasi / sp2d
+  if (n.includes('realisasi') || n.includes('sp2d')) return false;
+  return (
+    n.includes('panduan') ||
+    n.includes('petunjuk') ||
+    n.includes('masterpagu') ||
+    n.includes('pagu') ||
+    n.includes('dpa') ||
+    n.includes('rka') ||
+    n.includes('referensi') ||
+    n.includes('dashboard') ||
+    n.includes('rekap') ||
+    n.includes('ringkasan')
+  );
+};
+
+const getRealisasiAmountHeaderScore = (text: string): number => {
+  if (!text) return 0;
+  // Hard exclude non-realization amount columns (Pagu, Anggaran, Sisa, Taxes, Identifiers)
+  if (
+    text.includes('pagu') ||
+    text.includes('anggaran') ||
+    text.includes('dpa') ||
+    text.includes('rka') ||
+    text.includes('sisa') ||
+    text.includes('saldo') ||
+    text.includes('persen') ||
+    text.includes('%') ||
+    text.includes('potongan') ||
+    text.includes('pajak') ||
+    text.includes('ppn') ||
+    text.includes('pph') ||
+    text.includes('tanggal') ||
+    text.includes('tgl') ||
+    text.includes('date') ||
+    text.includes('nomor') ||
+    text.includes('nomer') ||
+    text.includes('nosp2d') ||
+    text.includes('nospm') ||
+    text.includes('nobukti') ||
+    text.includes('rekening') ||
+    text.includes('kode') ||
+    text.includes('uraian') ||
+    text.includes('nama') ||
+    text.includes('keterangan') ||
+    text.includes('deskripsi') ||
+    text.includes('bank') ||
+    text.includes('npwp') ||
+    text.includes('nip') ||
+    text.includes('telp') ||
+    text.includes('volume') ||
+    text.includes('harga') ||
+    text.includes('koefisien') ||
+    text.includes('satuan') ||
+    text.includes('tahun') ||
+    text.includes('bulan') ||
+    text.includes('akumulasi') ||
+    text.includes('kumulatif') ||
+    text.includes('sebelum') ||
+    text.includes('sdbulan') ||
+    text.includes('sdbln') ||
+    text.includes('sampaidengan')
+  ) {
+    return 0;
+  }
+
+  if (
+    text.includes('nilairealisasi') ||
+    text.includes('jumlahrealisasi') ||
+    text.includes('realisasisp2d') ||
+    text.includes('realisasirincian') ||
+    text.includes('realisasirp') ||
+    text.includes('nilairincian') ||
+    text.includes('realisasisumberdana') ||
+    text.includes('realisasi')
+  ) {
+    return 10;
+  }
+
+  if (
+    text.includes('nilaisp2d') ||
+    text.includes('jumlahsp2d') ||
+    text.includes('totalsp2d') ||
+    text.includes('nominalsp2d') ||
+    text.includes('nilaicair') ||
+    text.includes('jumlahcair') ||
+    text.includes('pengeluaran')
+  ) {
+    return 8;
+  }
+
+  if (
+    text === 'nilai' ||
+    text === 'nilairp' ||
+    text === 'nominal' ||
+    text === 'nominalrp' ||
+    text === 'jumlah' ||
+    text === 'jumlahrp' ||
+    text === 'total' ||
+    text === 'totalrp' ||
+    text === 'cair' ||
+    text === 'debet' ||
+    text === 'rupiah' ||
+    text === 'rp'
+  ) {
+    return 6;
+  }
+
+  return 0;
+};
+
 export const parseRealisasiFromExcelData = (
   sheet2D: any[][],
   sheetJson: any[],
-  selectedTahun: number
+  selectedTahun: number,
+  sheetName?: string
 ) => {
+  if (isNonRealisasiSheetName(sheetName)) {
+    return [];
+  }
+
   const results: {
     rowNum: number;
     tahun: number;
@@ -790,7 +964,7 @@ export const parseRealisasiFromExcelData = (
   let activeBelName = 'Belanja Alat/Bahan untuk Kegiatan Kantor-Alat Tulis Kantor';
 
   if (sheet2D && sheet2D.length > 0) {
-    // 1. Detect dynamic column headers if present in top 25 rows
+    // 1. Detect dynamic column headers by choosing the highest-scoring row in top 25 rows
     let colSP2D = -1;
     let colSPM = -1;
     let colTanggal = -1;
@@ -802,94 +976,116 @@ export const parseRealisasiFromExcelData = (
     let colNilai = -1;
     let colUraian = -1;
     let colRekanan = -1;
-    let colKet = -1;
     let colTahun = -1;
     let headerRowIndex = -1;
+    let bestScore = 0;
 
     for (let r = 0; r < Math.min(sheet2D.length, 25); r++) {
       const row = sheet2D[r];
       if (!row || row.length === 0) continue;
+
+      let rowSP2D = -1;
+      let rowSPM = -1;
+      let rowTanggal = -1;
+      let rowBulan = -1;
+      let rowSubCode = -1;
+      let rowSubName = -1;
+      let rowBelCode = -1;
+      let rowBelName = -1;
+      let rowNilai = -1;
+      let rowNilaiScore = 0;
+      let rowUraian = -1;
+      let rowRekanan = -1;
+      let rowTahun = -1;
       let matchedHeaders = 0;
 
       row.forEach((cell, cIdx) => {
         const rawText = String(cell || '').trim().toLowerCase();
+        // Skip long title/instruction sentences so they never fool header detection
+        if (!rawText || rawText.length > 60) return;
         const text = rawText.replace(/[\s_\-()/.:]/g, '');
         if (!text) return;
 
-        if (text.includes('sp2d') || text.includes('nosp2d') || text.includes('nomorsp2d')) {
-          colSP2D = cIdx;
-          matchedHeaders++;
-        } else if (text.includes('spm') || text.includes('nospm') || text.includes('nomorspm')) {
-          colSPM = cIdx;
-          matchedHeaders++;
-        } else if (
+        // 1. Check Tanggal FIRST (so "Tanggal SP2D" never maps to colSP2D)
+        if (
           text.includes('tanggalsp2d') ||
           text.includes('tglsp2d') ||
           text.includes('tglcair') ||
+          text.includes('tanggalcair') ||
           text.includes('tanggaldokumen') ||
           text.includes('tgldok') ||
+          text.includes('tanggalspm') ||
+          text.includes('tglspm') ||
           text.includes('tanggal') ||
           text.includes('tgl') ||
           text.includes('date')
         ) {
-          if (colTanggal === -1 || text.includes('sp2d') || text.includes('cair')) {
-            colTanggal = cIdx;
+          if (rowTanggal === -1 || text.includes('sp2d') || text.includes('cair')) {
+            rowTanggal = cIdx;
+          }
+          matchedHeaders++;
+          return;
+        }
+
+        // 2. Check Nilai Realisasi BEFORE colSP2D (so "Nilai SP2D" maps to colNilai, not colSP2D)
+        const nilaiScore = getRealisasiAmountHeaderScore(text);
+        if (nilaiScore > 0) {
+          if (nilaiScore > rowNilaiScore) {
+            rowNilai = cIdx;
+            rowNilaiScore = nilaiScore;
+          }
+          matchedHeaders++;
+          return;
+        }
+
+        // 3. Check SP2D / SPM document number columns
+        if (text.includes('nosp2d') || text.includes('nomorsp2d') || text.includes('sp2d')) {
+          if (rowSP2D === -1 || text.includes('no') || text.includes('nomor')) {
+            rowSP2D = cIdx;
+          }
+          matchedHeaders++;
+        } else if (text.includes('nospm') || text.includes('nomorspm') || text.includes('spm')) {
+          if (rowSPM === -1 || text.includes('no') || text.includes('nomor')) {
+            rowSPM = cIdx;
           }
           matchedHeaders++;
         } else if (
-          text.includes('bulan') ||
-          text.includes('bln') ||
-          text.includes('periode') ||
-          text === 'm' ||
-          text === 'mon' ||
-          text === 'month'
+          (text.includes('bulan') ||
+            text.includes('bln') ||
+            text.includes('periode') ||
+            text === 'm' ||
+            text === 'mon' ||
+            text === 'month') &&
+          !text.includes('uraian') &&
+          !text.includes('keterangan') &&
+          !text.includes('deskripsi')
         ) {
-          colBulan = cIdx;
+          rowBulan = cIdx;
           matchedHeaders++;
         } else if (
           (text.includes('subkegiatan') || text.includes('kodesub') || text.includes('subkeg')) &&
           (text.includes('kode') || !text.includes('nama'))
         ) {
-          colSubCode = cIdx;
+          if (rowSubCode === -1 || text.includes('kode')) rowSubCode = cIdx;
           matchedHeaders++;
         } else if (
           text.includes('namasub') ||
           (text.includes('subkegiatan') && text.includes('nama'))
         ) {
-          colSubName = cIdx;
+          rowSubName = cIdx;
           matchedHeaders++;
         } else if (
           (text.includes('belanja') || text.includes('rekening') || text.includes('koderek')) &&
           (text.includes('kode') || !text.includes('nama'))
         ) {
-          colBelCode = cIdx;
+          if (rowBelCode === -1 || text.includes('kode')) rowBelCode = cIdx;
           matchedHeaders++;
         } else if (
           text.includes('namabelanja') ||
           text.includes('namarekening') ||
           text.includes('uraianbelanja')
         ) {
-          colBelName = cIdx;
-          matchedHeaders++;
-        } else if (
-          text.includes('nilairealisasi') ||
-          text.includes('nilaisp2d') ||
-          text.includes('realisasi(rp)') ||
-          text.includes('realisasisumberdana') ||
-          text.includes('realisasi') ||
-          text.includes('nilai(rp)') ||
-          text.includes('jumlah') ||
-          text.includes('total') ||
-          text.includes('cair') ||
-          text.includes('nominal') ||
-          text === 'nilai' ||
-          text === 'rupiah' ||
-          text === 'rp'
-        ) {
-          // Prioritize explicitly matched realisasi header
-          if (colNilai === -1 || text.includes('realisasi') || text.includes('sp2d')) {
-            colNilai = cIdx;
-          }
+          rowBelName = cIdx;
           matchedHeaders++;
         } else if (
           text.includes('uraian') ||
@@ -897,7 +1093,7 @@ export const parseRealisasiFromExcelData = (
           text.includes('keterangan') ||
           text.includes('deskripsi')
         ) {
-          colUraian = cIdx;
+          if (rowUraian === -1) rowUraian = cIdx;
           matchedHeaders++;
         } else if (
           text.includes('rekanan') ||
@@ -906,45 +1102,88 @@ export const parseRealisasiFromExcelData = (
           text.includes('pihakketiga') ||
           text.includes('perusahaan')
         ) {
-          colRekanan = cIdx;
+          if (rowRekanan === -1) rowRekanan = cIdx;
           matchedHeaders++;
-        } else if (text.includes('tahun') || text.includes('thn') || text.includes('ta')) {
-          colTahun = cIdx;
+        } else if (text === 'tahun' || text === 'thn' || text === 'ta' || text === 'tahunanggaran') {
+          rowTahun = cIdx;
           matchedHeaders++;
         }
       });
 
-      if (matchedHeaders >= 3) {
+      if (matchedHeaders >= 3 && matchedHeaders > bestScore) {
+        bestScore = matchedHeaders;
         headerRowIndex = r;
-        break;
+        colSP2D = rowSP2D;
+        colSPM = rowSPM;
+        colTanggal = rowTanggal;
+        colBulan = rowBulan;
+        colSubCode = rowSubCode;
+        colSubName = rowSubName;
+        colBelCode = rowBelCode;
+        colBelName = rowBelName;
+        colNilai = rowNilai;
+        colUraian = rowUraian;
+        colRekanan = rowRekanan;
+        colTahun = rowTahun;
       }
     }
 
+    // If a real header row was found and it has NO realization amount column
+    // (e.g., MASTER_PAGU_DPA or PANDUAN_PENGISIAN), do NOT misread Pagu as Realisasi
+    if (headerRowIndex >= 0 && colNilai === -1) {
+      return [];
+    }
+
     const startRow = headerRowIndex >= 0 ? headerRowIndex + 1 : 0;
+    const seenNilaiColsToAvoid = new Set(
+      [colSP2D, colSPM, colTanggal, colBulan, colSubCode, colSubName, colBelCode, colBelName, colUraian, colRekanan, colTahun, 19].filter(
+        c => c >= 0
+      )
+    );
 
     for (let idx = startRow; idx < sheet2D.length; idx++) {
       const row = sheet2D[idx];
       if (!row || row.length === 0) continue;
 
-      // Check if this row is a summary / total / heading header row
-      const rowTextLower = row.map(cell => String(cell || '').toLowerCase()).join(' ');
-      const isSummaryRow =
+      // Check if this row is a summary / total / subtotal row
+      const rowTextLower = row.map(cell => String(cell || '').trim().toLowerCase()).join(' ');
+      const isSummaryPhrase =
         rowTextLower.includes('jumlah realisasi') ||
         rowTextLower.includes('sub total') ||
         rowTextLower.includes('subtotal') ||
         rowTextLower.includes('grand total') ||
         rowTextLower.includes('total sp2d') ||
-        rowTextLower.includes('sisa pagu');
+        rowTextLower.includes('sisa pagu') ||
+        rowTextLower.includes('sisa anggaran') ||
+        rowTextLower.includes('jumlah keseluruhan') ||
+        rowTextLower.includes('total keseluruhan') ||
+        rowTextLower.includes('total belanja') ||
+        rowTextLower.includes('jumlah belanja') ||
+        rowTextLower.includes('total program') ||
+        rowTextLower.includes('total kegiatan') ||
+        rowTextLower.includes('total sub') ||
+        rowTextLower.includes('total akhir') ||
+        rowTextLower.includes('jumlah akhir') ||
+        rowTextLower.includes('rekapitulasi');
 
-      // Check if row has explicit SP2D number
+      const hasSummaryLabelCell = row.some((cell, cIdx) => {
+        if (cIdx === colUraian || cIdx === colSubName || cIdx === colBelName) return false;
+        const t = String(cell || '').trim().toLowerCase();
+        return /^(jumlah|total|sub\s*total|subtotal|grand\s*total|rekap|rekapitulasi|saldo|sisa)\b/.test(t);
+      });
+
+      // Extract SP2D document number (strictly exclude colTanggal & colNilai)
       let rowSp2d = '';
       if (colSP2D >= 0 && row[colSP2D] && String(row[colSP2D]).trim()) {
         rowSp2d = String(row[colSP2D]).trim();
-      } else if (row[41] && String(row[41]).trim()) {
-        rowSp2d = String(row[41]).trim();
-      } else {
-        // Search across row cells for SP2D pattern
+      } else if (colSP2D === -1 && colNilai !== 41 && colTanggal !== 41 && row[41] && String(row[41]).trim()) {
+        const cand41 = String(row[41]).trim();
+        if (cand41.toLowerCase().includes('sp2d') || /[a-zA-Z/]/.test(cand41)) {
+          rowSp2d = cand41;
+        }
+      } else if (colSP2D === -1) {
         for (let c = 0; c < row.length; c++) {
+          if (c === colTanggal || c === colNilai || c === colUraian) continue;
           const strCell = String(row[c] || '').trim();
           if (strCell && (strCell.toLowerCase().includes('sp2d') || strCell.includes('/SP2D/') || strCell.includes('/sp2d/'))) {
             rowSp2d = strCell;
@@ -953,8 +1192,8 @@ export const parseRealisasiFromExcelData = (
         }
       }
 
-      // If it is a summary row without an explicit SP2D number, skip it to prevent double counting
-      if (isSummaryRow && !rowSp2d) {
+      // Skip summary/total rows so they never inflate totals
+      if ((isSummaryPhrase || hasSummaryLabelCell) && (!rowSp2d || !rowSp2d.includes('/'))) {
         continue;
       }
 
@@ -965,14 +1204,13 @@ export const parseRealisasiFromExcelData = (
       if (colSubCode >= 0 && isValidKodeSub(row[colSubCode])) {
         rowSubCode = extractCode(row[colSubCode]);
         rowSubName = colSubName >= 0 ? String(row[colSubName] || '').trim() : String(row[colSubCode + 1] || '').trim();
-      } else if (isValidKodeSub(row[16])) {
+      } else if (colSubCode === -1 && isValidKodeSub(row[16])) {
         rowSubCode = extractCode(row[16]);
         rowSubName = String(row[17] || '').trim();
-      } else if (isValidKodeSub(row[12])) {
+      } else if (colSubCode === -1 && isValidKodeSub(row[12])) {
         rowSubCode = extractCode(row[12]);
         rowSubName = String(row[13] || '').trim();
-      } else {
-        // Search across all columns
+      } else if (colSubCode === -1) {
         for (let c = 0; c < row.length; c++) {
           if (isValidKodeSub(row[c])) {
             rowSubCode = extractCode(row[c]);
@@ -994,10 +1232,10 @@ export const parseRealisasiFromExcelData = (
       if (colBelCode >= 0 && row[colBelCode] && extractCode(row[colBelCode]) && /^\d+(\.\d+){4,}$/.test(extractCode(row[colBelCode]))) {
         rowBelCode = extractCode(row[colBelCode]);
         rowBelName = colBelName >= 0 ? String(row[colBelName] || '').trim() : String(row[colBelCode + 1] || '').trim();
-      } else if (row[18] && extractCode(row[18]) && /^\d+(\.\d+){4,}$/.test(extractCode(row[18]))) {
+      } else if (colBelCode === -1 && row[18] && extractCode(row[18]) && /^\d+(\.\d+){4,}$/.test(extractCode(row[18]))) {
         rowBelCode = extractCode(row[18]);
         rowBelName = String(row[19] || '').trim();
-      } else {
+      } else if (colBelCode === -1) {
         for (let c = 0; c < row.length; c++) {
           const cand = extractCode(row[c]);
           if (cand && /^\d+(\.\d+){4,}$/.test(cand)) {
@@ -1013,54 +1251,39 @@ export const parseRealisasiFromExcelData = (
         if (rowBelName) activeBelName = rowBelName;
       }
 
-      // 3. Extract Nilai Realisasi (Rp)
+      // 3. Extract Nilai Realisasi (Rp) STRICTLY — never leak Pagu/other columns!
       let nilaiVal = 0;
 
-      // Prioritas 1: Kolom hasil deteksi header jika ada
-      if (colNilai >= 0 && row[colNilai] !== undefined && row[colNilai] !== null && String(row[colNilai]).trim() !== '') {
-        const cand = parseNumber(row[colNilai]);
-        if (cand > 0 && cand !== selectedTahun && cand !== 2024 && cand !== 2025 && cand !== 2026 && cand !== 2027) {
-          nilaiVal = cand;
+      if (colNilai >= 0) {
+        const rawVal = row[colNilai];
+        if (rawVal === undefined || rawVal === null || String(rawVal).trim() === '') {
+          continue;
         }
-      }
-
-      // Prioritas 2: Kolom AA (Index 26 pada SIPD NTB standar)
-      if (nilaiVal === 0 && row[26] !== undefined && row[26] !== null && String(row[26]).trim() !== '') {
-        const candAA = parseNumber(row[26]);
-        if (candAA > 0 && candAA !== selectedTahun && candAA !== 2024 && candAA !== 2025 && candAA !== 2026 && candAA !== 2027) {
-          nilaiVal = candAA;
+        const cand = parseNumber(rawVal);
+        if (cand <= 0) {
+          continue;
         }
-      }
-
-      // Prioritas 3: Kolom T (index 19) atau kolom terdekat
-      if (nilaiVal === 0 && row[19] !== undefined) {
-        const cand19 = parseNumber(row[19]);
-        if (cand19 > 0 && cand19 !== selectedTahun && cand19 !== 2024 && cand19 !== 2025 && cand19 !== 2026 && cand19 !== 2027) {
-          nilaiVal = cand19;
-        }
-      }
-
-      // Prioritas 4: Scan common currency columns
-      if (nilaiVal === 0) {
-        for (const cIdx of [25, 27, 28, 24, 20, 21, 22, 23, 29, 30, 18, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 33]) {
-          if (cIdx < row.length && row[cIdx] !== undefined) {
-            const cand = parseNumber(row[cIdx]);
-            if (cand > 0 && cand !== selectedTahun && cand !== 2024 && cand !== 2025 && cand !== 2026 && cand !== 2027) {
-              nilaiVal = cand;
-              break;
-            }
+        nilaiVal = cand;
+      } else {
+        // Headerless raw SIPD layout only: Column AA (index 26)
+        if (row[26] !== undefined && row[26] !== null && String(row[26]).trim() !== '' && !seenNilaiColsToAvoid.has(26)) {
+          const candAA = parseNumber(row[26]);
+          if (candAA > 0 && candAA !== selectedTahun && candAA !== 2024 && candAA !== 2025 && candAA !== 2026 && candAA !== 2027) {
+            nilaiVal = candAA;
           }
         }
-      }
 
-      // Prioritas 5: Fallback scan all columns
-      if (nilaiVal === 0) {
-        for (let c = 0; c < row.length; c++) {
-          const cand = parseNumber(row[c]);
-          if (cand > 0 && cand !== selectedTahun && cand !== 2024 && cand !== 2025 && cand !== 2026 && cand !== 2027) {
-            if (cand < 31 && c <= 2) continue; // avoid row number or day
-            nilaiVal = cand;
-            break;
+        // Strict fallback for headerless rows (never touch col 19 Nama Belanja or date/code/sp2d columns)
+        if (nilaiVal === 0) {
+          for (const cIdx of [25, 27, 28, 24, 20, 21, 22, 23, 29, 30]) {
+            if (seenNilaiColsToAvoid.has(cIdx)) continue;
+            if (cIdx < row.length && row[cIdx] !== undefined) {
+              const cand = parseNumber(row[cIdx]);
+              if (cand > 100 && cand !== selectedTahun && (cand < 2020 || cand > 2030)) {
+                nilaiVal = cand;
+                break;
+              }
+            }
           }
         }
       }
@@ -1086,16 +1309,17 @@ export const parseRealisasiFromExcelData = (
         rekananVal = String(row[29] || '').trim();
       }
 
-      let ketVal = String(row[30] || '').trim();
+      const ketVal = String(row[30] || '').trim();
 
       let spmVal = '';
       if (colSPM >= 0 && row[colSPM]) {
         spmVal = String(row[colSPM]).trim();
-      } else {
+      } else if (colSPM === -1 && colTanggal !== 40 && colNilai !== 40) {
         spmVal = String(row[40] || '').trim();
       }
-      if (!spmVal) {
+      if (!spmVal && colSPM === -1) {
         for (let c = 0; c < row.length; c++) {
+          if (c === colTanggal || c === colNilai || c === colUraian) continue;
           const strCell = String(row[c] || '').trim();
           if (strCell && (strCell.toLowerCase().includes('spm') || strCell.includes('/SPM/') || strCell.includes('/spm/'))) {
             spmVal = strCell;
@@ -1104,70 +1328,78 @@ export const parseRealisasiFromExcelData = (
         }
       }
 
-      // 5. Month & Date Detection
+      // 5. Month & Date Detection — ALWAYS trust the actual date cell over text heuristics
       let explicitMonth = 0;
       if (colBulan >= 0 && row[colBulan] !== undefined && row[colBulan] !== null && String(row[colBulan]).trim()) {
         explicitMonth = parseMonthValue(row[colBulan]);
       }
 
+      const skipColsForDateScan = new Set(
+        [colNilai, colSP2D, colSPM, colUraian, colRekanan, colSubCode, colSubName, colBelCode, colBelName, 19, 26, 44].filter(
+          c => c >= 0
+        )
+      );
+
       let tglRaw: any = null;
       if (colTanggal >= 0 && row[colTanggal] !== undefined && row[colTanggal] !== null && String(row[colTanggal]).trim()) {
         tglRaw = row[colTanggal];
       } else {
-        // In standard SIPD layout: AQ (col 42) is Tanggal SP2D, AN (col 39) is Tanggal SPM, AO (col 40), etc. (EXCLUDE Column AS / index 44)
         const candCols = [42, 39, 40, 41, 43, 38, 37, 27, 28, 1, 2, 3];
         for (const c of candCols) {
+          if (skipColsForDateScan.has(c)) continue;
           if (row[c] !== undefined && row[c] !== null && String(row[c]).trim()) {
             const p = parseExcelDate(row[c], selectedTahun);
-            if (p.isoDate !== `${selectedTahun}-01-01` || String(row[c]).toLowerCase().includes('jan') || p.month > 1) {
+            if (!p.isFallback) {
               tglRaw = row[c];
-              if (explicitMonth === 0) explicitMonth = p.month;
               break;
             }
           }
         }
 
-        // If still not found, scan candidate cells in the row for any date or month pattern (EXCLUDE Column AS / index 44, colNilai, etc.)
         if (!tglRaw) {
           for (let c = 0; c < row.length; c++) {
-            if (c === colNilai || c === 26 || c === 19 || c === 44) continue; // Explicitly skip Column AS (index 44)
+            if (skipColsForDateScan.has(c)) continue;
             const cellVal = row[c];
-            if (cellVal !== undefined && cellVal !== null) {
-              const strC = String(cellVal).trim();
-              if (strC) {
-                const mCand = parseMonthValue(cellVal);
-                if (mCand > 0 && explicitMonth === 0) {
-                  explicitMonth = mCand;
-                }
-                if (strC.includes('-') || strC.includes('/') || strC.includes('.') || /[a-zA-Z]/.test(strC)) {
-                  const testDate = parseExcelDate(cellVal, selectedTahun, explicitMonth);
-                  if (testDate.isoDate !== `${selectedTahun}-01-01` || strC.toLowerCase().includes('jan') || testDate.month > 1) {
-                    tglRaw = cellVal;
-                    if (explicitMonth === 0) explicitMonth = testDate.month;
-                    break;
-                  }
-                }
+            if (cellVal === undefined || cellVal === null) continue;
+            if (cellVal instanceof Date && !isNaN(cellVal.getTime())) {
+              tglRaw = cellVal;
+              break;
+            }
+            if (typeof cellVal === 'number' && cellVal > 30000 && cellVal < 70000) {
+              tglRaw = cellVal;
+              break;
+            }
+            const strC = String(cellVal).trim();
+            if (!strC || strC.length > 35 || isBudgetCodeLike(strC)) continue;
+            if (/^\d{1,4}$/.test(strC)) continue;
+            if (strC.includes('-') || strC.includes('/') || strC.includes('.') || /[a-zA-Z]/.test(strC)) {
+              const testDate = parseExcelDate(cellVal, selectedTahun);
+              if (!testDate.isFallback) {
+                tglRaw = cellVal;
+                break;
               }
             }
           }
         }
-
-        if (!tglRaw) {
-          tglRaw = row[42] || row[39] || row[40] || row[41] || row[43] || row[38] || row[37] || row[1] || row[2];
-        }
       }
 
-      // Check if uraian or sp2d mentions a month name or roman numeral if explicitMonth is still 0
-      if (explicitMonth === 0) {
-        explicitMonth = extractMonthFromText(uraianVal) || extractMonthFromText(rowSp2d) || 0;
-      }
+      const parsedDate = parseExcelDate(tglRaw, selectedTahun);
+      let finalIsoDate = parsedDate.isoDate;
+      let finalMonth = parsedDate.month;
 
-      const parsedDate = parseExcelDate(tglRaw, selectedTahun, explicitMonth);
-      const finalMonth = explicitMonth > 0 ? explicitMonth : parsedDate.month;
+      if (parsedDate.isFallback) {
+        const fallbackMonth =
+          explicitMonth ||
+          extractMonthFromText(uraianVal) ||
+          extractMonthFromText(rowSp2d) ||
+          1;
+        finalMonth = fallbackMonth;
+        finalIsoDate = `${selectedTahun}-${String(finalMonth).padStart(2, '0')}-15`;
+      }
 
       const { prog, keg, sub } = deriveCodesFromSub(rowSubCode || activeSubCode);
       const bel = rowBelCode || activeBelCode || '5.1.02.01.01.0024';
-      const yearToUse = selectedTahun; // Always bind to the active budget year so it shows up immediately
+      const yearToUse = selectedTahun;
 
       results.push({
         rowNum: idx + 1,
@@ -1184,16 +1416,30 @@ export const parseRealisasiFromExcelData = (
         uraian: uraianVal || 'Realisasi Keuangan',
         rekanan: rekananVal || 'PT Bank NTB Syariah',
         keterangan: ketVal,
-        tanggal: parsedDate.isoDate,
+        tanggal: finalIsoDate,
         bulan: finalMonth
       });
     }
   }
 
-  // Fallback to sheetJson if sheet2D is empty or yielded no rows
-  if (results.length === 0 && sheetJson) {
+  // Fallback to sheetJson ONLY if sheet2D was completely empty
+  if ((!sheet2D || sheet2D.length === 0) && results.length === 0 && sheetJson && sheetJson.length > 0) {
     sheetJson.forEach((row, idx) => {
       const thn = selectedTahun;
+
+      // Pick strict realisasi value header (never Pagu / Anggaran / Sisa)
+      let nilaiRaw = '';
+      let bestJsonScore = 0;
+      for (const k of Object.keys(row)) {
+        const cleanK = k.trim().toLowerCase().replace(/[\s_\-()/.:]/g, '');
+        const sc = getRealisasiAmountHeaderScore(cleanK);
+        if (sc > bestJsonScore) {
+          bestJsonScore = sc;
+          nilaiRaw = row[k];
+        }
+      }
+      const nilaiVal = parseNumber(nilaiRaw);
+      if (bestJsonScore === 0 || nilaiVal <= 0) return;
 
       const progRaw = findRowValueByKeys(row, ['kodeprogram', 'kodeprog', 'program'], true);
       const kegRaw = findRowValueByKeys(row, ['kodekegiatan', 'kodekeg', 'kegiatan'], true);
@@ -1208,27 +1454,30 @@ export const parseRealisasiFromExcelData = (
 
       const namaSub = findRowValueByKeys(row, ['namasubkegiatan', 'namasub', 'subkegiatan']) || activeSubName;
       const namaBel = findRowValueByKeys(row, ['namabelanja', 'uraianbelanja', 'namarekening', 'rekening']) || activeBelName;
-      const sp2dVal = findRowValueByKeys(row, ['nosp2d', 'sp2d', 'nomorsp2d', 'nomorsp2dls', 'nobukti', 'nomorbukti']);
-      const spmVal = findRowValueByKeys(row, ['nospm', 'spm', 'nomorspm']);
-      const nilaiRaw = findRowValueByKeys(row, ['nilairealisasi', 'nilai', 'realisasi', 'jumlah', 'nilaisp2d', 'total', 'debet', 'kredit']);
-      const nilaiVal = parseNumber(nilaiRaw);
-
-      if (nilaiVal <= 0) return;
+      const sp2dVal = findRowValueByKeys(row, ['nosp2d', 'nomorsp2d', 'nomorsp2dls', 'nobukti', 'nomorbukti']);
+      const spmVal = findRowValueByKeys(row, ['nospm', 'nomorspm']);
 
       const uraianVal = findRowValueByKeys(row, ['uraian', 'keterangan', 'uraianrealisasi', 'rincian', 'keperluan', 'deskripsi']);
       const rekananVal = findRowValueByKeys(row, ['penyedia', 'rekanan', 'penerima', 'namarekanan', 'pihakketiga', 'perusahaan']);
       const ketVal = findRowValueByKeys(row, ['keterangan', 'ket', 'catatan']);
 
       const bulanRaw = findRowValueByKeys(row, ['bulan', 'bln', 'periode', 'month', 'bulanke', 'bulanrealisasi']);
-      let explicitMonth = parseMonthValue(bulanRaw);
-      const tglRaw = findRowValueByKeys(row, ['tanggal', 'tgl', 'tanggalsp2d', 'tglsp2d', 'tgl_sp2d', 'tglspm']);
+      const explicitMonth = parseMonthValue(bulanRaw);
+      const tglRaw = findRowValueByKeys(row, ['tanggalsp2d', 'tglsp2d', 'tglcair', 'tanggal', 'tgl', 'tglspm']);
 
-      if (explicitMonth === 0) {
-        explicitMonth = extractMonthFromText(uraianVal) || extractMonthFromText(sp2dVal) || 0;
+      const parsedDate = parseExcelDate(tglRaw || bulanRaw, thn);
+      let finalIsoDate = parsedDate.isoDate;
+      let finalMonth = parsedDate.month;
+
+      if (parsedDate.isFallback) {
+        const fallbackMonth =
+          explicitMonth ||
+          extractMonthFromText(uraianVal) ||
+          extractMonthFromText(sp2dVal) ||
+          1;
+        finalMonth = fallbackMonth;
+        finalIsoDate = `${thn}-${String(finalMonth).padStart(2, '0')}-15`;
       }
-
-      const parsedDate = parseExcelDate(tglRaw || bulanRaw, thn, explicitMonth);
-      const finalMonth = explicitMonth > 0 ? explicitMonth : parsedDate.month;
 
       results.push({
         rowNum: idx + 1,
@@ -1245,7 +1494,7 @@ export const parseRealisasiFromExcelData = (
         uraian: uraianVal || 'Realisasi Keuangan',
         rekanan: rekananVal || 'PT Bank NTB Syariah',
         keterangan: ketVal,
-        tanggal: parsedDate.isoDate,
+        tanggal: finalIsoDate,
         bulan: finalMonth
       });
     });

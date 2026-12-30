@@ -1832,7 +1832,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }[],
     fileName: string,
     overwriteExistingYear: boolean = false,
-    allowDuplicates: boolean = true
+    allowDuplicates: boolean = false
   ) => {
     let successCount = 0;
     let duplicateCount = 0;
@@ -1842,106 +1842,101 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { successCount: 0, duplicateCount: 0, errors: ['File tidak berisi data realisasi valid.'] };
     }
 
-    setRealisasiList(prev => {
-      let baseList = prev;
+    const currentList: Realisasi[] =
+      latestStateRef.current?.realisasiList !== undefined
+        ? latestStateRef.current.realisasiList
+        : realisasiList;
 
-      if (overwriteExistingYear) {
-        const targetYears = new Set(importedRows.map(r => Number(r.tahun) || Number(selectedTahun)));
-        baseList = prev.filter(r => !targetYears.has(Number(r.tahun)));
+    let baseList = currentList;
+
+    if (overwriteExistingYear) {
+      const targetYears = new Set(importedRows.map(r => Number(r.tahun) || Number(selectedTahun)));
+      baseList = currentList.filter(r => !targetYears.has(Number(r.tahun)));
+    }
+
+    const existingKeys = new Set(
+      baseList.map(r =>
+        makeRealisasiCompositeKey(r.noSP2D, r.kodeBelanja, r.kodeSub, r.nilai, r.uraian, r.tahun)
+      )
+    );
+
+    const newRealisasiItems: Realisasi[] = [];
+
+    importedRows.forEach((row, index) => {
+      if (!row.nilai || row.nilai <= 0) {
+        errors.push(`Baris ${index + 1}: Data Nilai (${row.nilai}) tidak valid (harus > 0).`);
+        return;
       }
 
-      const existingKeys = new Set(
-        baseList.map(r =>
-          makeRealisasiCompositeKey(r.noSP2D, r.kodeBelanja, r.kodeSub, r.nilai, r.uraian, r.tahun)
-        )
+      const rowTahun = Number(row.tahun) || Number(selectedTahun);
+      const cleanBelanja = extractCode(row.kodeBelanja);
+      const cleanSub = extractCode(row.kodeSub);
+      const cleanKeg = extractCode(row.kodeKegiatan);
+      const cleanProg = extractCode(row.kodeProgram);
+
+      // Auto lookup parent code structure from existing anggaranList or default
+      const angMatch = anggaranList.find(a =>
+        isCodeEqual(a.kodeBelanja, cleanBelanja) && Number(a.tahun) === rowTahun
+      ) || anggaranList.find(a =>
+        isCodeEqual(a.kodeBelanja, cleanBelanja)
       );
 
-      const newRealisasiItems: Realisasi[] = [];
+      const finalBelanja = cleanBelanja || angMatch?.kodeBelanja || '5.1.02.01.01.0024';
+      const finalSub = cleanSub || angMatch?.kodeSub || '5.01.01.2.01.01';
+      const finalKeg = cleanKeg || angMatch?.kodeKegiatan || '5.01.01.2.01';
+      const finalProg = cleanProg || angMatch?.kodeProgram || '5.01.01';
+      const sp2dStr = (row.sp2d || '').trim();
 
-      importedRows.forEach((row, index) => {
-        if (!row.nilai || row.nilai <= 0) {
-          errors.push(`Baris ${index + 1}: Data Nilai (${row.nilai}) tidak valid (harus > 0).`);
+      const key = makeRealisasiCompositeKey(sp2dStr, finalBelanja, finalSub, row.nilai, row.uraian, rowTahun);
+      const isDuplicate = key ? existingKeys.has(key) : false;
+
+      if (isDuplicate) {
+        duplicateCount++;
+        if (!allowDuplicates) {
+          errors.push(`Baris ${index + 1}: Data Realisasi SP2D "${sp2dStr}" (${finalBelanja}) sudah ada (Duplikat dilewati).`);
           return;
         }
+      }
 
-        const rowTahun = Number(row.tahun) || Number(selectedTahun);
-        const cleanBelanja = extractCode(row.kodeBelanja);
-        const cleanSub = extractCode(row.kodeSub);
-        const cleanKeg = extractCode(row.kodeKegiatan);
-        const cleanProg = extractCode(row.kodeProgram);
+      const parsedDate = parseExcelDate(row.tanggal, rowTahun);
+      let finalIsoDate = parsedDate.isoDate;
+      let finalMonth = parsedDate.month;
 
-        // Auto lookup parent code structure from existing anggaranList or default
-        const angMatch = anggaranList.find(a =>
-          isCodeEqual(a.kodeBelanja, cleanBelanja) && Number(a.tahun) === rowTahun
-        ) || anggaranList.find(a =>
-          isCodeEqual(a.kodeBelanja, cleanBelanja)
-        );
-
-        const finalBelanja = cleanBelanja || angMatch?.kodeBelanja || '5.1.02.01.01.0024';
-        const finalSub = cleanSub || angMatch?.kodeSub || '5.01.01.2.01.01';
-        const finalKeg = cleanKeg || angMatch?.kodeKegiatan || '5.01.01.2.01';
-        const finalProg = cleanProg || angMatch?.kodeProgram || '5.01.01';
-        const sp2dStr = (row.sp2d || '').trim();
-
-        const key = makeRealisasiCompositeKey(sp2dStr, finalBelanja, finalSub, row.nilai, row.uraian, rowTahun);
-        const isDuplicate = key ? existingKeys.has(key) : false;
-
-        if (isDuplicate) {
-          duplicateCount++;
-          if (!allowDuplicates) {
-            errors.push(`Baris ${index + 1}: Data Realisasi SP2D "${sp2dStr}" (${finalBelanja}) sudah ada (Duplikat).`);
-            return;
-          }
-        }
-
-        let finalMonth = 0;
+      if (parsedDate.isFallback) {
         if (row.bulan && Number(row.bulan) >= 1 && Number(row.bulan) <= 12) {
           finalMonth = Number(row.bulan);
         } else {
-          const parsedDate = parseExcelDate(row.tanggal, rowTahun);
-          finalMonth = parsedDate.month;
-        }
-
-        if (finalMonth < 1 || finalMonth > 12) {
           finalMonth = extractMonthFromText(row.uraian) || extractMonthFromText(sp2dStr) || 1;
         }
+        finalIsoDate = `${rowTahun}-${String(finalMonth).padStart(2, '0')}-15`;
+      }
 
-        const parsedDate = parseExcelDate(row.tanggal, rowTahun, finalMonth);
-        const finalIsoDate = parsedDate.isoDate;
-
-        newRealisasiItems.push({
-          id: `REAL-${rowTahun}-${Date.now()}-${index}-${Math.random().toString(36).substring(2, 6)}`,
-          tanggal: finalIsoDate,
-          bulan: finalMonth,
-          tahun: rowTahun,
-          kodeProgram: finalProg,
-          kodeKegiatan: finalKeg,
-          kodeSub: finalSub,
-          kodeBelanja: finalBelanja,
-          nilai: row.nilai,
-          noSP2D: sp2dStr || `SP2D-${rowTahun}-${index + 1}`,
-          noSPM: (row.spm || sp2dStr.replace('SP2D', 'SPM') || `SPM-${rowTahun}-${index + 1}`).trim(),
-          uraian: row.uraian || 'Import Excel Realisasi',
-          rekanan: row.rekanan || 'Rekanan Penyedia NTB',
-          operator: currentUser.nama,
-          statusValidation: 'Disetujui PPK'
-        });
-
-        if (key) {
-          existingKeys.add(key);
-        }
-        successCount++;
+      newRealisasiItems.push({
+        id: `REAL-${rowTahun}-${Date.now()}-${index}-${Math.random().toString(36).substring(2, 6)}`,
+        tanggal: finalIsoDate,
+        bulan: finalMonth,
+        tahun: rowTahun,
+        kodeProgram: finalProg,
+        kodeKegiatan: finalKeg,
+        kodeSub: finalSub,
+        kodeBelanja: finalBelanja,
+        nilai: row.nilai,
+        noSP2D: sp2dStr || `SP2D-${rowTahun}-${index + 1}`,
+        noSPM: (row.spm || sp2dStr.replace('SP2D', 'SPM') || `SPM-${rowTahun}-${index + 1}`).trim(),
+        uraian: row.uraian || 'Import Excel Realisasi',
+        rekanan: row.rekanan || 'Rekanan Penyedia NTB',
+        operator: currentUser.nama,
+        statusValidation: 'Disetujui PPK'
       });
 
-      // Append new items below the existing list to maintain sequential order (File 1 -> File 2 below File 1)
-      const nextList = [...baseList, ...newRealisasiItems];
-      if (latestStateRef.current) {
-        const nextState = { ...latestStateRef.current, realisasiList: nextList };
-        latestStateRef.current = nextState;
-        persistToLocalStorage(nextState);
+      if (key) {
+        existingKeys.add(key);
       }
-      return nextList;
+      successCount++;
     });
+
+    // Append new items below the existing list to maintain sequential order (File 1 -> File 2 below File 1)
+    const nextList = [...baseList, ...newRealisasiItems];
 
     const importLogEntry: ImportLog = {
       id: `IMP-${Date.now()}`,
@@ -1950,11 +1945,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       jumlahData: successCount,
       operator: currentUser.nama,
       status: successCount > 0 ? (errors.length > 0 ? 'Sebagian' : 'Berhasil') : 'Gagal',
-      catatan: `Berhasil: ${successCount}, Duplikat: ${duplicateCount}, Error: ${errors.length}`
+      catatan: `Berhasil: ${successCount}, Duplikat dilewati: ${allowDuplicates ? 0 : duplicateCount}, Error: ${errors.length}`
     };
 
-    setImportLogs(prev => [importLogEntry, ...prev]);
-    logActivity(`Import Excel file "${fileName}": ${successCount} data berhasil diimpor.`);
+    const currentLogs: ImportLog[] =
+      latestStateRef.current?.importLogs !== undefined
+        ? latestStateRef.current.importLogs
+        : importLogs;
+    const nextLogs = [importLogEntry, ...currentLogs];
+
+    setRealisasiList(nextList);
+    setImportLogs(nextLogs);
+    applyAndPersistState({ realisasiList: nextList, importLogs: nextLogs });
+    logActivity(`Import Excel file "${fileName}": ${successCount} data berhasil diimpor, ${allowDuplicates ? 0 : duplicateCount} duplikat dilewati.`);
 
     return { successCount, duplicateCount, errors };
   };

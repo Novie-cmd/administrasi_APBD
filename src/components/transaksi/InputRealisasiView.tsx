@@ -332,7 +332,7 @@ export const InputRealisasiView: React.FC = () => {
           const rows2D: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
           const rowsJson: any[] = XLSX.utils.sheet_to_json(sheet, { defval: '' });
 
-          const parsedResults = parseRealisasiFromExcelData(rows2D, rowsJson, selectedTahun);
+          const parsedResults = parseRealisasiFromExcelData(rows2D, rowsJson, selectedTahun, sheetName);
           if (!parsedResults || parsedResults.length === 0) continue;
 
           parsedResults.forEach((r) => {
@@ -370,9 +370,9 @@ export const InputRealisasiView: React.FC = () => {
               uraian: r.uraian,
               rekanan: r.rekanan,
               tanggal: r.tanggal,
-              isValid: r.nilai > 0,
-              status: isDup ? 'Duplikat (Tetap Tampil & Disimpan)' : 'Data Baru',
-              validationError: err
+              isValid: r.nilai > 0 && !isDup,
+              status: isDup ? 'Duplikat (Dilewati)' : r.nilai > 0 ? 'Data Baru' : 'Nilai Kosong',
+              validationError: err || (isDup ? 'Data sudah ada / duplikat dan akan dilewati otomatis.' : '')
             });
           });
         }
@@ -417,11 +417,13 @@ export const InputRealisasiView: React.FC = () => {
       })),
       importedFileName || 'Import_Realisasi_SP2D.xlsx',
       false,
-      true // allowDuplicates: keep duplicate values in database
+      false // allowDuplicates: skip duplicate rows to prevent doubling
     );
 
     setImportSuccessMsg(
-      `Berhasil mengimpor ${res.successCount} transaksi SP2D (termasuk nilai transaksi berulang/duplikat).`
+      res.duplicateCount > 0
+        ? `Berhasil mengimpor ${res.successCount} transaksi SP2D baru (${res.duplicateCount} duplikat dilewati otomatis).`
+        : `Berhasil mengimpor ${res.successCount} transaksi SP2D.`
     );
     setPreviewData([]);
   };
@@ -453,7 +455,7 @@ export const InputRealisasiView: React.FC = () => {
       if (!confirmOver) return;
     }
 
-    const monthNum = new Date(tanggal).getMonth() + 1;
+    const monthNum = parseExcelDate(tanggal, selectedTahun).month;
 
     addRealisasi({
       tanggal,
