@@ -1894,20 +1894,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         }
 
-        let finalMonth = 0;
-        if (row.bulan && Number(row.bulan) >= 1 && Number(row.bulan) <= 12) {
-          finalMonth = Number(row.bulan);
-        } else {
-          const parsedDate = parseExcelDate(row.tanggal, rowTahun);
-          finalMonth = parsedDate.month;
-        }
+        const parsedDate = parseExcelDate(row.tanggal, rowTahun);
+        let finalIsoDate = parsedDate.isoDate;
+        let finalMonth = parsedDate.month;
 
-        if (finalMonth < 1 || finalMonth > 12) {
-          finalMonth = extractMonthFromText(row.uraian) || extractMonthFromText(sp2dStr) || 1;
+        if (parsedDate.isFallback) {
+          if (row.bulan && Number(row.bulan) >= 1 && Number(row.bulan) <= 12) {
+            finalMonth = Number(row.bulan);
+          } else {
+            finalMonth = extractMonthFromText(row.uraian) || extractMonthFromText(sp2dStr) || 1;
+          }
+          finalIsoDate = `${rowTahun}-${String(finalMonth).padStart(2, '0')}-15`;
         }
-
-        const parsedDate = parseExcelDate(row.tanggal, rowTahun, finalMonth);
-        const finalIsoDate = parsedDate.isoDate;
 
         newRealisasiItems.push({
           id: `REAL-${rowTahun}-${Date.now()}-${index}-${Math.random().toString(36).substring(2, 6)}`,

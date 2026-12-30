@@ -453,7 +453,7 @@ export const InputRealisasiView: React.FC = () => {
       if (!confirmOver) return;
     }
 
-    const monthNum = new Date(tanggal).getMonth() + 1;
+    const monthNum = parseExcelDate(tanggal, selectedTahun).month;
 
     addRealisasi({
       tanggal,
