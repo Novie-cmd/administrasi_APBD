@@ -370,9 +370,9 @@ export const InputRealisasiView: React.FC = () => {
               uraian: r.uraian,
               rekanan: r.rekanan,
               tanggal: r.tanggal,
-              isValid: r.nilai > 0 && !isDup,
-              status: isDup ? 'Duplikat (Dilewati)' : r.nilai > 0 ? 'Data Baru' : 'Nilai Kosong',
-              validationError: err || (isDup ? 'Data sudah ada / duplikat dan akan dilewati otomatis.' : '')
+              isValid: r.nilai > 0,
+              status: isDup ? 'Duplikat (Tetap Tampil & Disimpan)' : 'Data Baru',
+              validationError: err
             });
           });
         }
@@ -417,13 +417,11 @@ export const InputRealisasiView: React.FC = () => {
       })),
       importedFileName || 'Import_Realisasi_SP2D.xlsx',
       false,
-      false // allowDuplicates: skip duplicate rows to prevent doubling
+      true // allowDuplicates: keep duplicate values in database
     );
 
     setImportSuccessMsg(
-      res.duplicateCount > 0
-        ? `Berhasil mengimpor ${res.successCount} transaksi SP2D baru (${res.duplicateCount} duplikat dilewati otomatis).`
-        : `Berhasil mengimpor ${res.successCount} transaksi SP2D.`
+      `Berhasil mengimpor ${res.successCount} transaksi SP2D (termasuk nilai transaksi berulang/duplikat).`
     );
     setPreviewData([]);
   };
@@ -455,7 +453,7 @@ export const InputRealisasiView: React.FC = () => {
       if (!confirmOver) return;
     }
 
-    const monthNum = parseExcelDate(tanggal, selectedTahun).month;
+    const monthNum = new Date(tanggal).getMonth() + 1;
 
     addRealisasi({
       tanggal,

@@ -54,8 +54,6 @@ interface PreviewRow {
   bulan: number;
   isValid: boolean;
   isDuplicate: boolean;
-  isDupInBatch: boolean;
-  compositeKey: string;
   validationError?: string;
 }
 
@@ -142,33 +140,6 @@ export const UploadExcelView: React.FC = () => {
         )
   );
 
-  // Detect duplicate groups currently saved in the database (keep newest entry per group)
-  const lastDbIndexByKey = new Map<string, number>();
-  currentYearRealisasi.forEach((r, idx) => {
-    const k = makeRealisasiCompositeKey(
-      r.noSP2D,
-      r.kodeBelanja,
-      r.kodeSub,
-      r.nilai,
-      r.uraian,
-      r.tahun
-    );
-    if (k) lastDbIndexByKey.set(k, idx);
-  });
-  const duplicateDbIds = currentYearRealisasi
-    .filter((r, idx) => {
-      const k = makeRealisasiCompositeKey(
-        r.noSP2D,
-        r.kodeBelanja,
-        r.kodeSub,
-        r.nilai,
-        r.uraian,
-        r.tahun
-      );
-      return k && lastDbIndexByKey.get(k) !== idx;
-    })
-    .map(r => r.id);
-
   const [isDragOver, setIsDragOver] = useState(false);
 
   // Process files sequentially with isolated error handling
@@ -180,9 +151,6 @@ export const UploadExcelView: React.FC = () => {
 
     setIsProcessing(true);
     setImportResult(null);
-    if (!append) {
-      setIgnoreDuplicateWarnings(false);
-    }
 
     try {
       const fileListArray = Array.from(files);
@@ -243,8 +211,7 @@ export const UploadExcelView: React.FC = () => {
               r.uraian,
               rowThn
             );
-            const isDupInBatch = key ? seenBatchKeys.has(key) : false;
-            const isDup = isDupInBatch || (key ? existingKeySet.has(key) : false);
+            const isDup = key ? (existingKeySet.has(key) || seenBatchKeys.has(key)) : false;
             if (key) {
               seenBatchKeys.add(key);
             }
@@ -274,9 +241,7 @@ export const UploadExcelView: React.FC = () => {
               bulan: r.bulan || parseExcelDate(r.tanggal, rowThn).month,
               isValid: r.nilai > 0,
               isDuplicate: isDup,
-              isDupInBatch,
-              compositeKey: key,
-              validationError: err || (isDup ? 'Baris Duplikat (dilewati otomatis)' : '')
+              validationError: err || (isDup ? 'Baris Duplikat (Nilai tetap ditampilkan & dapat diimpor)' : '')
             };
           });
 
@@ -317,8 +282,8 @@ export const UploadExcelView: React.FC = () => {
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-      // Main file button starts a fresh preview (use "Tambah File Berikutnya" to stack sequentially)
-      processFiles(e.target.files, false);
+      // If queue already has files, append new files to the list
+      processFiles(e.target.files, previewData.length > 0);
     }
   };
 
@@ -342,8 +307,8 @@ export const UploadExcelView: React.FC = () => {
   };
 
   const handleExecuteImport = () => {
-    const validRows = previewWithDupStatus
-      .filter(r => r.isValid)
+    const validRows = previewData
+      .filter(r => (ignoreDuplicateWarnings ? r.nilai > 0 : r.isValid))
       .map(r => ({
         tahun: r.tahun,
         kodeProgram: r.program,
@@ -376,7 +341,7 @@ export const UploadExcelView: React.FC = () => {
       validRows,
       summaryFileName,
       overwriteMode,
-      ignoreDuplicateWarnings
+      true // allowDuplicates: keep duplicate values in database
     );
 
     setImportResult(res);
@@ -622,19 +587,11 @@ export const UploadExcelView: React.FC = () => {
     XLSX.writeFile(wb, fileName);
   };
 
-  const previewWithDupStatus = previewData.map(r => {
-    const effectiveIsDuplicate = r.isDupInBatch || (!overwriteMode && existingKeySet.has(r.compositeKey));
-    return {
-      ...r,
-      isDuplicate: effectiveIsDuplicate
-    };
-  });
-
-  const validValueCount = previewWithDupStatus.filter(r => r.isValid).length;
-  const duplicateCountInPreview = previewWithDupStatus.filter(r => r.isValid && r.isDuplicate).length;
-  const validCount = previewWithDupStatus.filter(r => r.isValid && !r.isDuplicate).length;
-  const executableCount = ignoreDuplicateWarnings ? validValueCount : validCount;
-  const invalidCount = previewWithDupStatus.length - validValueCount;
+  const validCount = previewData.filter(r => r.isValid).length;
+  const executableCount = ignoreDuplicateWarnings
+    ? previewData.filter(r => r.nilai > 0).length
+    : validCount;
+  const invalidCount = previewData.length - validCount;
 
   return (
     <div className="space-y-6">
@@ -924,11 +881,8 @@ export const UploadExcelView: React.FC = () => {
               <div>
                 <h3 className="text-sm font-bold text-white">Import Berhasil Disimpan ke Database</h3>
                 <p className="text-xs text-emerald-200">
-                  <strong>{importResult.successCount}</strong> Transaksi baru berhasil diimpor ke database realisasi TA {selectedTahun}.{' '}
-                  {importResult.duplicateCount > 0 &&
-                    (ignoreDuplicateWarnings
-                      ? `(${importResult.duplicateCount} duplikat ikut diimpor)`
-                      : `(${importResult.duplicateCount} duplikat dilewati otomatis agar tidak double)`)}
+                  <strong>{importResult.successCount}</strong> Transaksi berhasil diimpor berurutan ke database realisasi TA {selectedTahun}.{' '}
+                  {importResult.duplicateCount > 0 && `(${importResult.duplicateCount} Duplikat Diabaikan)`}
                 </p>
               </div>
             </div>
@@ -940,25 +894,20 @@ export const UploadExcelView: React.FC = () => {
       )}
 
       {/* PREVIEW & VALIDATION TABLE */}
-      {previewWithDupStatus.length > 0 && (
+      {previewData.length > 0 && (
         <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-slate-800 pb-3">
             <div>
               <h3 className="text-sm font-bold text-white">Pratinjau Urutan Baris Data Import</h3>
               <p className="text-xs text-slate-400">
-                Total: {previewWithDupStatus.length} baris | Data Baru:{' '}
-                <span className="text-emerald-400 font-bold">{validCount}</span> | Duplikat:{' '}
-                <span className="text-amber-400 font-bold">{duplicateCountInPreview}</span>
-                {invalidCount > 0 && (
-                  <>
-                    {' '}| Nilai Kosong: <span className="text-rose-400 font-bold">{invalidCount}</span>
-                  </>
-                )}
+                Total: {previewData.length} baris | Valid:{' '}
+                <span className="text-emerald-400 font-bold">{validCount}</span> | Duplikat/Peringatan:{' '}
+                <span className="text-rose-400 font-bold">{invalidCount}</span>
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              {duplicateCountInPreview > 0 && (
+              {invalidCount > 0 && (
                 <label className="flex items-center gap-2 text-xs text-amber-300 font-medium cursor-pointer bg-slate-950 border border-amber-900/50 rounded-xl px-3 py-1.5">
                   <input
                     type="checkbox"
@@ -966,7 +915,7 @@ export const UploadExcelView: React.FC = () => {
                     onChange={e => setIgnoreDuplicateWarnings(e.target.checked)}
                     className="h-4 w-4 rounded border-amber-700 bg-slate-900 text-amber-500 focus:ring-amber-500"
                   />
-                  <span>Tetap import duplikat (default: dilewati)</span>
+                  <span>Abaikan Duplikat & Import Semua ({previewData.filter(r => r.nilai > 0).length} Baris)</span>
                 </label>
               )}
 
@@ -997,15 +946,13 @@ export const UploadExcelView: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800 text-slate-300">
-                {previewWithDupStatus.map(r => (
+                {previewData.map(r => (
                   <tr
                     key={`${r.fileIndex}_${r.globalRowNum}_${r.sp2d}`}
                     className={
-                      !r.isValid
-                        ? 'bg-rose-950/30 hover:bg-rose-950/50 text-rose-200'
-                        : r.isDuplicate && !ignoreDuplicateWarnings
-                        ? 'bg-amber-950/20 hover:bg-amber-950/30 text-amber-100/80'
-                        : 'hover:bg-slate-800/50'
+                      r.isValid
+                        ? 'hover:bg-slate-800/50'
+                        : 'bg-rose-950/30 hover:bg-rose-950/50 text-rose-200'
                     }
                   >
                     <td className="px-3 py-2 text-center font-mono font-bold text-slate-400">
@@ -1025,11 +972,11 @@ export const UploadExcelView: React.FC = () => {
                     <td className="px-3 py-2">
                       {r.isDuplicate ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-950 px-2 py-0.5 text-[10px] font-bold text-amber-400 border border-amber-800">
-                          <AlertTriangle className="h-3 w-3" /> {ignoreDuplicateWarnings ? 'Duplikat (Tetap Diimpor)' : 'Duplikat (Dilewati)'}
+                          <CheckCircle2 className="h-3 w-3" /> Duplikat (Tetap Tampil)
                         </span>
                       ) : r.isValid ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-950 px-2 py-0.5 text-[10px] font-bold text-emerald-400 border border-emerald-800">
-                          <CheckCircle2 className="h-3 w-3" /> Data Baru
+                          <CheckCircle2 className="h-3 w-3" /> Valid
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 rounded-full bg-rose-950 px-2 py-0.5 text-[10px] font-bold text-rose-300 border border-rose-800">
@@ -1047,13 +994,11 @@ export const UploadExcelView: React.FC = () => {
                     </td>
                     <td className="px-3 py-2 text-[11px]">
                       {r.isDuplicate ? (
-                        <span className="text-amber-400 font-semibold">
-                          {ignoreDuplicateWarnings ? 'Akan ikut diimpor' : 'Sudah ada / dilewati agar tidak double'}
-                        </span>
+                        <span className="text-amber-400 font-semibold">Duplikat Terdeteksi (Nilai Tetap Masuk)</span>
                       ) : r.validationError ? (
                         <span className="text-rose-400 font-semibold">{r.validationError}</span>
                       ) : (
-                        <span className="text-emerald-400">Siap Diimpor</span>
+                        <span className="text-emerald-400">Siap Disambung</span>
                       )}
                     </td>
                   </tr>
@@ -1080,28 +1025,6 @@ export const UploadExcelView: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {duplicateDbIds.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (
-                    confirm(
-                      `Ditemukan ${duplicateDbIds.length} baris duplikat pada TA ${selectedTahun}. Hapus baris duplikat lama dan simpan 1 data terbaru untuk setiap transaksi?`
-                    )
-                  ) {
-                    deleteBatchRealisasi(duplicateDbIds);
-                    setSelectedDbIds([]);
-                  }
-                }}
-                className="flex items-center gap-1.5 rounded-xl border border-amber-500/80 bg-amber-950/70 hover:bg-amber-900 px-3.5 py-2 text-xs font-bold text-amber-200 hover:text-white transition shadow-sm shrink-0"
-                id="btn-deduplicate-db"
-                title="Hapus transaksi duplikat lama dan simpan 1 data terbaru"
-              >
-                <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
-                <span>Hapus Duplikat ({duplicateDbIds.length})</span>
-              </button>
-            )}
-
             <button
               type="button"
               onClick={() => setClearModalType('transaksi')}
