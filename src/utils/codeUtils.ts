@@ -786,12 +786,13 @@ export const makeRealisasiCompositeKey = (
   uraian: string,
   tahun?: number
 ): string => {
-  const cleanSp2d = (sp2d || '').trim().toLowerCase();
+  const cleanSp2d = (sp2d || '').trim().toLowerCase().replace(/\s+/g, ' ');
   const cleanBel = extractCode(kodeBelanja).toLowerCase();
   const cleanSub = extractCode(kodeSub).toLowerCase();
-  const cleanUraian = (uraian || '').trim().toLowerCase();
+  const cleanUraian = (uraian || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const cleanNilai = Number(nilai) || 0;
   const thn = tahun ? String(tahun) : '';
-  return `${thn}|${cleanSp2d}|${cleanBel}|${cleanSub}|${nilai}|${cleanUraian}`;
+  return `${thn}|${cleanSp2d}|${cleanBel}|${cleanSub}|${cleanNilai}|${cleanUraian}`;
 };
 
 export const deriveCodesFromSub = (subCodeRaw: string) => {
